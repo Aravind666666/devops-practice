@@ -1,0 +1,66 @@
+trigger:
+- main  # or your branch name
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  azureServiceConnection: 'azure-connection'  # Replace with your service connection
+  resourceGroupName: 'flask-demo-rg'
+  location: 'westeurope'
+  webAppName: 'flask-demo-97'
+  servicePlanName: 'flask-demo-plan'
+  terraformWorkingDirectory: 'infra'  # path to your Terraform files
+
+stages:
+- stage: Terraform
+  displayName: "Terraform Infrastructure"
+  jobs:
+  - job: Terraform
+    displayName: "Terraform Apply"
+    steps:
+    - task: TerraformInstaller@1
+      inputs:
+        terraformVersion: '1.5.7'  # specify your Terraform version
+
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: 'azure-connection'
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          echo "Initializing Terraform..."
+          cd $(terraformWorkingDirectory)
+          terraform init
+
+          echo "Planning Terraform..."
+          terraform plan -out=tfplan
+
+          echo "Applying Terraform..."
+          terraform apply -auto-approve tfplan
+
+- stage: DeployFlask
+  displayName: "Deploy Flask App"
+  dependsOn: Terraform
+  jobs:
+  - job: Deploy
+    displayName: "Deploy Flask to Azure Web App"
+    steps:
+    - task: AzureCLI@2
+      inputs:
+        azureSubscription: 'azure-connection'
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          echo "Deploying Flask app to Azure Web App..."
+          # Zip your Flask app (assumes app folder in repo root)
+          cd $(Build.SourcesDirectory)/app
+          zip -r flaskapp.zip *
+
+          # Deploy to the web app created by Terraform
+          az webapp deployment source config-zip \
+            --resource-group $(resourceGroupName) \
+            --name $(webAppName) \
+            --src flaskapp.zip
+
+          echo "Deployment completed!"
